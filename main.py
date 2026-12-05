@@ -256,6 +256,56 @@ async def ingest_pdf(req):
     }
 
 
+@app.get("/api/admin/users")
+async def admin_list_users(
+    q: str = "",
+    x_supabase_access_token: Optional[str] = Header(default=None),
+):
+    """Search registered Supabase Auth users; role assignments remain in Websim."""
+    await require_role(x_supabase_access_token, ("admin",))
+
+    base = required_env("SUPABASE_URL").rstrip("/")
+    key = required_env("SUPABASE_SERVICE_ROLE_KEY")
+    params = {"page": 1, "per_page": 1000}
+
+    async with httpx.AsyncClient(timeout=30) as client:
+        response = await client.get(
+            f"{base}/auth/v1/admin/users",
+            params=params,
+            headers=supabase_headers(key),
+        )
+
+    if response.status_code >= 400:
+        fail(502, "ADMIN_USER_LOOKUP_FAILED",
+             "Could not search registered accounts in Supabase Auth.",
+             {"upstreamStatus": response.status_code})
+
+    try:
+        payload = response.json()
+    except ValueError:
+        fail(502, "ADMIN_USER_LOOKUP_INVALID", "Supabase returned an invalid user list.")
+
+    users = payload.get("users", []) if isinstance(payload, dict) else []
+    if not isinstance(users, list):
+        users = []
+
+    term = q.strip().casefold()[:254]
+    results = []
+    for user in users:
+        if not isinstance(user, dict):
+            continue
+        email = user.get("email") or ""
+        if term and term not in email.casefold():
+            continue
+        results.append({
+            "id": user.get("id"),
+            "email": email,
+            "created_at": user.get("created_at"),
+        })
+
+    return {"users": results, "count": len(results)}
+
+
 @app.get("/health")
 async def health():
     return {"status": "ok", "service": "centuriongpt-ingestion"}
