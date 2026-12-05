@@ -57,7 +57,7 @@ class ApiError(Exception):
 
 @app.exception_handler(ApiError)
 async def api_error_handler(request: Request, exc: ApiError):
-    return JSONResponse(exc.status, content={
+    return JSONResponse(status_code=exc.status, content={
         "error": exc.message, "code": exc.code, "status": exc.status,
         "details": exc.details, "hint": exc.hint,
     })
@@ -65,7 +65,7 @@ async def api_error_handler(request: Request, exc: ApiError):
 
 @app.exception_handler(Exception)
 async def unexpected_error_handler(request: Request, exc: Exception):
-    return JSONResponse(502, content={
+    return JSONResponse(status_code=502, content={
         "error": "The Learning Record service encountered an unexpected error.",
         "code": "LEARNING_RECORD_ERROR", "status": 502, "details": "", "hint": "",
     })
