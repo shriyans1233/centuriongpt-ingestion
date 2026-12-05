@@ -63,12 +63,36 @@ async def api_error_handler(request: Request, exc: ApiError):
     })
 
 
+
+import logging
+import traceback
+
+logger = logging.getLogger("centuriongpt")
+
 @app.exception_handler(Exception)
 async def unexpected_error_handler(request: Request, exc: Exception):
-    return JSONResponse(status_code=502, content={
-        "error": "The Learning Record service encountered an unexpected error.",
-        "code": "LEARNING_RECORD_ERROR", "status": 502, "details": "", "hint": "",
-    })
+    logger.error(
+        "Unhandled error on %s %s: %s",
+        request.method,
+        request.url.path,
+        type(exc).__name__,
+    )
+    logger.error(
+        "Traceback:\n%s",
+        "".join(traceback.format_tb(exc.__traceback__)),
+    )
+
+    return JSONResponse(
+        status_code=500,
+        content={
+            "error": "The Learning Record service encountered an unexpected error.",
+            "code": "LEARNING_RECORD_ERROR",
+            "status": 500,
+            "details": "",
+            "hint": "",
+        },
+    )
+
 
 
 def required_env(name):
