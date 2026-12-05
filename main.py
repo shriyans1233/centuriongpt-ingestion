@@ -285,10 +285,18 @@ async def templates(x_supabase_access_token: Optional[str] = Header(default=None
         fail(502, "TEMPLATE_BUCKET_UNAVAILABLE",
              "Could not load official templates from the cutm-learning-records bucket.",
              {"upstreamStatus": response.status_code})
-    try:
-        objects = response.json()
-    except ValueError:
-        objects = []
+  try:
+    objects = response.json()
+    print("TEMPLATE DEBUG type:", type(objects).__name__)
+    if isinstance(objects, list):
+        print("TEMPLATE DEBUG names:", [
+            obj.get("name") for obj in objects if isinstance(obj, dict)
+        ])
+    else:
+        print("TEMPLATE DEBUG response:", str(objects)[:1000])
+except ValueError:
+    print("TEMPLATE DEBUG non-JSON:", response.text[:500])
+    objects = []
     result = []
     if isinstance(objects, list):
         for obj in objects:
