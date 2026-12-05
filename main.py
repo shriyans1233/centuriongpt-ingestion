@@ -271,44 +271,67 @@ async def internal_ingest(req: IngestRequest, authorization: Optional[str] = Hea
     return await ingest_pdf(req)
 
 
+
 @app.get("/api/learning-record/templates")
 async def templates(x_supabase_access_token: Optional[str] = Header(default=None)):
     await require_role(x_supabase_access_token, ("student", "admin"))
-    base, key = required_env("SUPABASE_URL").rstrip("/"), required_env("SUPABASE_SERVICE_ROLE_KEY")
+
+    base = required_env("SUPABASE_URL").rstrip("/")
+    key = required_env("SUPABASE_SERVICE_ROLE_KEY")
+
     async with httpx.AsyncClient(timeout=30) as client:
         response = await client.post(
             f"{base}/storage/v1/object/list/{BUCKET}",
             headers=supabase_headers(key),
-            json={"prefix": "", "limit": 100, "sortBy": {"column": "name", "order": "asc"}},
+            json={
+                "prefix": "",
+                "limit": 100,
+                "sortBy": {"column": "name", "order": "asc"},
+            },
         )
+
     if response.status_code >= 400:
-        fail(502, "TEMPLATE_BUCKET_UNAVAILABLE",
-             "Could not load official templates from the cutm-learning-records bucket.",
-             {"upstreamStatus": response.status_code})
-     try:
+        fail(
+            502,
+            "TEMPLATE_BUCKET_UNAVAILABLE",
+            "Could not load official templates from the cutm-learning-records bucket.",
+            {"upstreamStatus": response.status_code},
+        )
+
+    try:
         objects = response.json()
         print("TEMPLATE DEBUG type:", type(objects).__name__)
+
         if isinstance(objects, list):
-            print("TEMPLATE DEBUG names:", [
-                obj.get("name") for obj in objects if isinstance(obj, dict)
-            ])
+            print(
+                "TEMPLATE DEBUG names:",
+                [
+                    obj.get("name")
+                    for obj in objects
+                    if isinstance(obj, dict)
+                ],
+            )
         else:
             print("TEMPLATE DEBUG response:", str(objects)[:1000])
+
     except ValueError:
         print("TEMPLATE DEBUG non-JSON:", response.text[:500])
         objects = []
-    else:
-        print("TEMPLATE DEBUG response:", str(objects)[:1000])
-except ValueError:
-    print("TEMPLATE DEBUG non-JSON:", response.text[:500])
-    objects = []
+
     result = []
+
     if isinstance(objects, list):
         for obj in objects:
             if isinstance(obj, dict) and str(obj.get("name", "")).lower().endswith(".pdf"):
                 name = obj["name"]
-                result.append({"name": name, "path": name, "metadata": obj.get("metadata") or {}})
+                result.append({
+                    "name": name,
+                    "path": name,
+                    "metadata": obj.get("metadata") or {},
+                })
+
     return {"templates": result}
+
 
 
 @app.post("/api/learning-record/template-url")
