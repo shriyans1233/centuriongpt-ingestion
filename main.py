@@ -377,6 +377,31 @@ def gemini_contents(value):
             fail(400, "AI_INPUT_REQUIRED", "Chat input cannot be empty.")
         return [{"role": "user", "parts": [{"text": value}]}]
     if isinstance(value, list):
+        # Accept the typed text/image blocks sent by the CenturionGPT Websim Worker.
+        if value and all(
+            isinstance(item, dict) and item.get("type") in ("text", "image")
+            for item in value
+        ):
+            parts = []
+            for item in value:
+                if item["type"] == "text":
+                    text_value = item.get("text")
+                    if isinstance(text_value, str) and text_value.strip():
+                        parts.append({"text": text_value})
+                else:
+                    mime_type = item.get("mime_type")
+                    image_data = item.get("data")
+                    if (
+                        mime_type not in ("image/jpeg", "image/png", "image/webp")
+                        or not isinstance(image_data, str)
+                        or not image_data.strip()
+                    ):
+                        fail(400, "AI_INPUT_INVALID", "Chat image input is invalid.")
+                    parts.append({
+                        "inlineData": {"mimeType": mime_type, "data": image_data}
+                    })
+            if parts:
+                return [{"role": "user", "parts": parts}]
         contents = []
         for item in value:
             if not isinstance(item, dict):
