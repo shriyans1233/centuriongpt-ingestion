@@ -151,6 +151,61 @@ async def require_role(token, allowed):
     return identity
 
 
+async def verified_ai_authorization(token):
+    """Ask Websim to validate the user's session and authoritative D1 role."""
+    if not token:
+        fail(401, "AUTH_TOKEN_MISSING", "Authentication token is required.",
+             {"expectedHeader": "X-Supabase-Access-Token"})
+
+    authorization_url = os.getenv(
+        "WEB_SIM_AI_AUTHORIZATION_URL",
+        "https://centuriongpt.on.websim.com/api/internal/ai/authorization",
+    ).strip()
+    if not authorization_url:
+        fail(503, "AUTH_CONFIG_MISSING", "AI authorization is not configured.")
+
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            response = await client.post(
+                authorization_url,
+                headers={"X-Supabase-Access-Token": token},
+            )
+    except httpx.HTTPError:
+        fail(502, "AUTH_VERIFICATION_UNAVAILABLE",
+             "Could not verify the university session.")
+
+    try:
+        data = response.json()
+    except ValueError:
+        data = {}
+
+    if response.status_code != 200:
+        code = data.get("code") if isinstance(data, dict) else None
+        message = data.get("error") if isinstance(data, dict) else None
+        status = response.status_code
+        if status in (401, 403, 503):
+            fail(status, code or "AI_AUTHORIZATION_REJECTED",
+                 message or "The university session was rejected.")
+        fail(502, "AI_AUTHORIZATION_FAILED",
+             "Could not verify the university session.")
+
+    if (
+        not isinstance(data, dict)
+        or not isinstance(data.get("user_id"), str)
+        or not data.get("user_id")
+        or data.get("role") not in ("student", "faculty", "admin")
+        or not isinstance(data.get("authorized"), bool)
+    ):
+        fail(502, "AI_AUTHORIZATION_INVALID",
+             "The university authorization response was invalid.")
+
+    if not data["authorized"] or data["role"] not in ("student", "admin"):
+        fail(403, "AI_ROLE_NOT_ALLOWED",
+             "This account is not authorized to use AI chat.")
+
+    return data
+
+
 def split_text(text):
     text = " ".join((text or "").split())
     if not text:
@@ -342,13 +397,10 @@ def gemini_contents(value):
 @app.post("/api/ai/chat")
 async def ai_chat(
     req: GeminiChatRequest,
-    authorization: Optional[str] = Header(default=None),
+    x_supabase_access_token: Optional[str] = Header(default=None),
 ):
-    # Reuse the existing private Websim-to-Railway bearer secret.
-    expected = required_env("INGESTION_API_KEY")
-    supplied = authorization or ""
-    if not supplied.startswith("Bearer ") or not hmac.compare_digest(supplied[7:], expected):
-        fail(401, "UNAUTHORIZED", "Unauthorized.")
+    # Websim verifies the session and authoritative D1 role for every AI request.
+    await verified_ai_authorization(x_supabase_access_token)
 
     api_key = required_env("GEMINI_API_KEY")
     model = (req.model or "gemini-2.5-flash").strip()
