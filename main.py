@@ -442,10 +442,23 @@ async def ai_chat(
         fail(502, "GEMINI_UNAVAILABLE", "Gemini could not be reached. Please try again.")
 
     if response.status_code >= 400:
-        # Log only provider status; never log API keys, tokens, or provider response bodies.
-        logger.error("Gemini request failed with HTTP %s", response.status_code)
+        # Gemini's structured error message describes the rejected field/parameter.
+        # Do not log or return the request payload, API key, or raw provider body.
+        try:
+            provider_error = response.json()
+            provider_message = provider_error.get("error", {}).get("message", "")
+        except (ValueError, AttributeError):
+            provider_message = ""
+        if not isinstance(provider_message, str):
+            provider_message = ""
+        provider_message = " ".join(provider_message.split())[:500]
+        logger.error(
+            "Gemini request failed with HTTP %s: %s",
+            response.status_code,
+            provider_message or "No provider message",
+        )
         fail(502, "GEMINI_REQUEST_FAILED", "Gemini could not complete the request.",
-             {"upstreamStatus": response.status_code})
+             {"upstreamStatus": response.status_code, "upstreamMessage": provider_message})
 
     try:
         data = response.json()
