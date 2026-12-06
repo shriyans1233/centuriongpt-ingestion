@@ -33,7 +33,7 @@ app.add_middleware(
     allow_origins=ALLOWED_ORIGINS,
     allow_credentials=False,
     allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Content-Type", "X-Supabase-Access-Token"],
+    allow_headers=["Content-Type", "X-Supabase-Access-Token", "Authorization"],
 )
 
 
@@ -305,6 +305,92 @@ async def admin_list_users(
 
     return {"users": results, "count": len(results)}
 
+
+
+class GeminiChatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model: Optional[str] = Field(default="gemini-2.5-flash", min_length=1, max_length=100)
+    input: object
+    system_instruction: Optional[object] = None
+    store: Optional[bool] = False
+
+
+def gemini_contents(value):
+    if isinstance(value, str):
+        if not value.strip():
+            fail(400, "AI_INPUT_REQUIRED", "Chat input cannot be empty.")
+        return [{"role": "user", "parts": [{"text": value}]}]
+    if isinstance(value, list):
+        contents = []
+        for item in value:
+            if not isinstance(item, dict):
+                continue
+            # Accept Gemini content objects directly.
+            if isinstance(item.get("parts"), list):
+                contents.append(item)
+                continue
+            # Also accept role/content message objects from chat clients.
+            text_value = item.get("content")
+            if isinstance(text_value, str) and text_value.strip():
+                role = "model" if item.get("role") in ("assistant", "model") else "user"
+                contents.append({"role": role, "parts": [{"text": text_value}]})
+        if contents:
+            return contents
+    fail(400, "AI_INPUT_INVALID", "Chat input must be text or a non-empty message list.")
+
+
+@app.post("/api/ai/chat")
+async def ai_chat(
+    req: GeminiChatRequest,
+    authorization: Optional[str] = Header(default=None),
+):
+    # Reuse the existing private Websim-to-Railway bearer secret.
+    expected = required_env("INGESTION_API_KEY")
+    supplied = authorization or ""
+    if not supplied.startswith("Bearer ") or not hmac.compare_digest(supplied[7:], expected):
+        fail(401, "UNAUTHORIZED", "Unauthorized.")
+
+    api_key = required_env("GEMINI_API_KEY")
+    model = (req.model or "gemini-2.5-flash").strip()
+    if not model.startswith("models/"):
+        model = f"models/{model}"
+    contents = gemini_contents(req.input)
+    payload = {"contents": contents}
+
+    if req.system_instruction is not None:
+        instruction = req.system_instruction
+        if isinstance(instruction, str):
+            instruction = {"parts": [{"text": instruction}]}
+        if not isinstance(instruction, dict):
+            fail(400, "AI_SYSTEM_INSTRUCTION_INVALID", "System instruction must be text or a Gemini instruction object.")
+        payload["systemInstruction"] = instruction
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/{model}:generateContent"
+    try:
+        async with httpx.AsyncClient(timeout=90) as client:
+            response = await client.post(
+                url,
+                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                json=payload,
+            )
+    except httpx.HTTPError:
+        fail(502, "GEMINI_UNAVAILABLE", "Gemini could not be reached. Please try again.")
+
+    if response.status_code >= 400:
+        # Do not expose upstream response bodies, which may contain sensitive diagnostics.
+        fail(502, "GEMINI_REQUEST_FAILED", "Gemini could not complete the request.",
+             {"upstreamStatus": response.status_code})
+
+    try:
+        data = response.json()
+        parts = data["candidates"][0]["content"]["parts"]
+        reply = "".join(part.get("text", "") for part in parts if isinstance(part, dict))
+    except (ValueError, KeyError, IndexError, TypeError):
+        fail(502, "GEMINI_RESPONSE_INVALID", "Gemini returned an invalid response.")
+
+    if not reply.strip():
+        fail(502, "GEMINI_EMPTY_RESPONSE", "Gemini returned an empty response.")
+    return {"reply": reply}
 
 @app.get("/health")
 async def health():
