@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import hmac
 import os
@@ -420,16 +421,29 @@ async def ai_chat(
     url = f"https://generativelanguage.googleapis.com/v1beta/{model}:generateContent"
     try:
         async with httpx.AsyncClient(timeout=90) as client:
-            response = await client.post(
-                url,
-                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
-                json=payload,
-            )
-    except httpx.HTTPError:
+            response = None
+            for attempt in range(2):
+                response = await client.post(
+                    url,
+                    headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                    json=payload,
+                )
+                # Retry only transient provider/server failures; never retry client errors.
+                if response.status_code not in (502, 503, 504) or attempt == 1:
+                    break
+                logger.warning(
+                    "Gemini returned transient HTTP %s; retrying once (attempt %s/2)",
+                    response.status_code,
+                    attempt + 1,
+                )
+                await asyncio.sleep(1)
+    except httpx.HTTPError as exc:
+        logger.warning("Gemini request transport failure: %s", type(exc).__name__)
         fail(502, "GEMINI_UNAVAILABLE", "Gemini could not be reached. Please try again.")
 
     if response.status_code >= 400:
-        # Do not expose upstream response bodies, which may contain sensitive diagnostics.
+        # Log only provider status; never log API keys, tokens, or provider response bodies.
+        logger.error("Gemini request failed with HTTP %s", response.status_code)
         fail(502, "GEMINI_REQUEST_FAILED", "Gemini could not complete the request.",
              {"upstreamStatus": response.status_code})
 
